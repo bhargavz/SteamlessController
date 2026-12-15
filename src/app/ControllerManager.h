@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+class VirtualController;
+
 class ControllerManager {
 public:
     using StateChangedFn = std::function<void(bool connected, bool gameModeActive,
@@ -178,6 +180,9 @@ private:
     GameModeOutcome EnableGameModeSlot(Slot& slot, bool& padUnavailableOut, bool allowShared,
                                        uint32_t stateWaitMs, bool recordSilent);
     void DisableGameModeSlot(Slot& slot);
+    // A virtual pad whose rumble reaches this slot's controller. The caller
+    // checks IsValid().
+    std::unique_ptr<VirtualController> CreateVirtualPad(Slot& slot);
     void ReleaseHeldPaddleInputs(Slot& slot);
     void StartReadLoop(Slot& slot);
     void StopReadLoop(Slot& slot);

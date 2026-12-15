@@ -1115,6 +1115,17 @@ void ControllerManager::OpenSlot(const std::wstring& path) {
 // Game mode per-slot helpers
 // ---------------------------------------------------------------------------
 
+std::unique_ptr<VirtualController> ControllerManager::CreateVirtualPad(Slot& slot) {
+    return std::make_unique<VirtualController>(
+        m_profile.platform,
+        [this, sc = slot.sc.get()](uint8_t largeMotor, uint8_t smallMotor) {
+            const uint32_t strength = m_rumbleStrength.load(std::memory_order_relaxed);
+            largeMotor = static_cast<uint8_t>(largeMotor * strength / 100);
+            smallMotor = static_cast<uint8_t>(smallMotor * strength / 100);
+            if (sc->IsOpen()) sc->SetRumble(largeMotor, smallMotor);
+        });
+}
+
 ControllerManager::GameModeOutcome
 ControllerManager::EnableGameModeSlot(Slot& slot, bool& padUnavailableOut, bool allowShared,
                                       uint32_t stateWaitMs, bool recordSilent) {
@@ -1198,14 +1209,7 @@ ControllerManager::EnableGameModeSlot(Slot& slot, bool& padUnavailableOut, bool 
         return GameModeOutcome::Blocked;
     }
 
-    slot.vc = std::make_unique<VirtualController>(
-        m_profile.platform,
-        [this, sc = slot.sc.get()](uint8_t largeMotor, uint8_t smallMotor) {
-            const uint32_t strength = m_rumbleStrength.load(std::memory_order_relaxed);
-            largeMotor = static_cast<uint8_t>(largeMotor * strength / 100);
-            smallMotor = static_cast<uint8_t>(smallMotor * strength / 100);
-            if (sc->IsOpen()) sc->SetRumble(largeMotor, smallMotor);
-        });
+    slot.vc = CreateVirtualPad(slot);
     if (!slot.vc->IsValid()) {
         EventLog::Write("GAMEMODE: ViGEm virtual controller failed (stage=%s, err=0x%08X, driverMissing=%d)",
                         slot.vc->FailStage(), slot.vc->LastError(),
@@ -1405,6 +1409,14 @@ void ControllerManager::ReadLoop(Slot* slot) {
     // controller died silently: battery empty, auto-sleep, or wireless drop.
     static constexpr auto kStallThreshold = std::chrono::seconds(4);
 
+    // A receiver stays enumerated when its controller switches off, so nothing
+    // but the silence says the virtual pad should go (#148). Unplugging is
+    // something a game notices, so this waits well past a wireless dropout —
+    // except after Steam + Y, where the reason for the silence is already known.
+    static constexpr auto kUnplugSilence   = std::chrono::seconds(10);
+    static constexpr auto kPowerOffSilence = std::chrono::seconds(1);
+    std::chrono::steady_clock::time_point replugAt{};  // after a failed replug
+
     while (slot->readRunning) {
         // Keepalive — the firmware silently reverts to lizard mode (and its
         // autonomous click haptics, which double up with ours as a crunchy
@@ -1462,6 +1474,27 @@ void ControllerManager::ReadLoop(Slot* slot) {
         }
 
         if (n == 0) {
+            // Here rather than at the top of the loop, so that reports queued up
+            // behind a slow write are read before anything is called silent.
+            if (slot->vc
+                    && std::chrono::steady_clock::now() - lastStateReport
+                           > (slot->powerOffRequested.load() ? kPowerOffSilence
+                                                             : kUnplugSilence)) {
+                EventLog::Write("VIRTUALPAD: unplugged, controller silent for %.1fs %ls",
+                                ElapsedMs(lastStateReport) / 1000.0, slot->path.c_str());
+                ReleaseHeldPaddleInputs(*slot);
+                slot->leftPad.Reset();
+                slot->rightPad.Reset();
+                slot->leftTap  = {};
+                slot->rightTap = {};
+                slot->triggerRaw[0].store(0, std::memory_order_relaxed);
+                slot->triggerRaw[1].store(0, std::memory_order_relaxed);
+                for (auto& s : slot->stickRaw) s.store(0, std::memory_order_relaxed);
+                slot->vc.reset();
+                // No game is left to ask for the motors to stop.
+                slot->sc->SetRumble(0, 0);
+                hasPrev = false;
+            }
             if (!stalled
                     && std::chrono::steady_clock::now() - lastReport > kStallThreshold) {
                 stalled = true;
@@ -1494,6 +1527,26 @@ void ControllerManager::ReadLoop(Slot* slot) {
             lastStateReport = lastReport;
             freeze.Observe(buf, n, keepaliveFailing);
             if (keepaliveFailing) ++stateSinceFail;
+
+            // Back again. Only the unplug above leaves a running loop padless.
+            if (!slot->vc && lastReport >= replugAt) {
+                slot->vc = CreateVirtualPad(*slot);
+                if (slot->vc->IsValid()) {
+                    EventLog::Write("VIRTUALPAD: plugged back in, controller is reporting %ls",
+                                    slot->path.c_str());
+                    slot->powerOffRequested = false;
+                    // It woke with the firmware's defaults: take lizard mode
+                    // off on the next pass, and ask for the IMU again.
+                    lastKeepalive = {};
+                    if (m_profile.platform == ControllerPlatform::PlayStation)
+                        slot->sc->SetImuEnabled(true);
+                } else {
+                    EventLog::Write("VIRTUALPAD: replug failed (stage=%s, err=0x%08X)",
+                                    slot->vc->FailStage(), slot->vc->LastError());
+                    slot->vc.reset();
+                    replugAt = lastReport + std::chrono::seconds(5);
+                }
+            }
         } else if (keepaliveFailing) {
             ++otherSinceFail;
         }
