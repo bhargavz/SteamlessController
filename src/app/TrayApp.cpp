@@ -325,8 +325,7 @@ LRESULT TrayApp::HandleMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                  BalloonAction::None, NIIF_INFO);
             break;
         case IDM_STARTUP:
-            m_startupEnabled = !m_startupEnabled;
-            UpdateStartupRegistration();
+            ToggleStartup();
             break;
         case IDM_ENABLE_ON_LAUNCH:
             m_enableOnLaunch = !m_enableOnLaunch;
@@ -1765,6 +1764,20 @@ void TrayApp::ShowViGEmBalloon() {
 static constexpr wchar_t REG_KEY[]     = L"Software\\SteamlessController";
 static constexpr wchar_t REG_RUN_KEY[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static constexpr wchar_t APP_NAME[]    = L"SteamlessController";
+// Where Task Manager and Settings > Apps > Startup record that a Run entry has
+// been switched off. The Run value stays in place, so it proves nothing alone.
+static constexpr wchar_t REG_APPROVED_KEY[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+
+// The entry is a binary blob whose first byte is odd when disabled. Absent
+// means enabled.
+static bool StartupDisabledByWindows() {
+    BYTE  data[32]{};
+    DWORD size = sizeof(data);
+    return RegGetValueW(HKEY_CURRENT_USER, REG_APPROVED_KEY, APP_NAME,
+                        RRF_RT_REG_BINARY, nullptr, data, &size) == ERROR_SUCCESS
+        && size > 0 && (data[0] & 1) != 0;
+}
 
 bool TrayApp::RunKeyExists() const {
     HKEY key;
@@ -1783,9 +1796,11 @@ void TrayApp::SetRunKey(bool enabled) {
     if (enabled) {
         wchar_t path[MAX_PATH];
         GetModuleFileNameW(nullptr, path, MAX_PATH);
+        // Quoted, because the install path has a space in it.
+        const std::wstring command = L"\"" + std::wstring(path) + L"\"";
         RegSetValueExW(key, APP_NAME, 0, REG_SZ,
-                       reinterpret_cast<const BYTE*>(path),
-                       static_cast<DWORD>((wcslen(path) + 1) * sizeof(wchar_t)));
+                       reinterpret_cast<const BYTE*>(command.c_str()),
+                       static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
     } else {
         RegDeleteValueW(key, APP_NAME);
     }
@@ -1917,6 +1932,20 @@ void TrayApp::UpdateStartupRegistration() {
     SetRunKey(desired == 1);
     m_startupMechanism = desired;
     SaveSettings();
+    // Left alone here: this runs on every launch, and overriding a switch the
+    // user flipped in Task Manager is not ours to do unasked.
+    if (desired == 1 && StartupDisabledByWindows())
+        EventLog::Write("STARTUP: the Run entry is switched off in Windows startup apps, "
+                        "so Windows will not launch it at sign-in");
+}
+
+void TrayApp::ToggleStartup() {
+    // The panel shows off when Windows has the entry disabled, so a click then
+    // means "turn it on", not "forget that it was on".
+    m_startupEnabled = !m_startupEnabled || StartupDisabledByWindows();
+    if (m_startupEnabled)
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, REG_APPROVED_KEY, APP_NAME);
+    UpdateStartupRegistration();
 }
 
 void TrayApp::LoadSettings() {
@@ -2184,7 +2213,7 @@ TrayPanel::Model TrayApp::BuildPanelModel() {
     // be one more thing to explain, and the common reason for it — Steam holding
     // the controller — is not a fault.
     m.battery        = m_controller->BatteryPercent();
-    m.startup        = m_startupEnabled;
+    m.startup        = m_startupEnabled && !StartupDisabledByWindows();
     m.enableOnLaunch = m_enableOnLaunch;
     m.notifications  = m_notificationsEnabled;
     return m;

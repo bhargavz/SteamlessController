@@ -98,6 +98,7 @@ private:
     void SetRunKey(bool enabled);
     void DeleteLegacyStartupTask();
     void UpdateStartupRegistration();
+    void ToggleStartup();
 
     // Per-game profile switching. The foreground application decides which
     // profile is live; see ForegroundWatcher for why focus rather than
