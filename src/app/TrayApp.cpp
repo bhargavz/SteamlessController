@@ -2172,7 +2172,14 @@ void TrayApp::ShowContextMenu() {
 TrayPanel::Model TrayApp::BuildPanelModel() {
     TrayPanel::Model m;
     m.deviceDisabled = !m_disabledDeviceNode.empty();
-    m.connected      = m_controller->IsConnected();
+    // "Connected" means a controller is plugged in, not that we hold handles to
+    // it. A release that starts no cycle empties the slot list while the pad is
+    // still present, and nothing refills it until the next arrival, so the main
+    // switch went grey (#155). Ask the bus directly. The enumeration opens each
+    // candidate with no access and closes it, which is harmless to Steam, but
+    // it would veto a cycle in flight, so only ask when none is running.
+    m.connected      = m_controller->IsConnected()
+                    || (!m_cycleInFlight && !SteamController::EnumerateAll().empty());
     m.manual         = (m_autoMode == AutoMode::Manual);
     // In manual mode the switch tracks intent, not the current handle state:
     // acquiring can spend several seconds cycling the device, and during that
