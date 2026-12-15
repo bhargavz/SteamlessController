@@ -686,14 +686,21 @@ static std::string DescribeTrigger(const TriggerSettings& t) {
     return buf;
 }
 
-// One stick's deadzone, in the same terms the settings window uses. The first
-// thing to check when someone says a stick feels dead or drifts.
+// One stick's settings, in the same terms the settings window uses. The first
+// thing to check when someone says a stick feels dead, drifts or moves at the
+// wrong speed.
 static std::string DescribeStick(const StickSettings& s) {
-    if (s.mode == StickDeadzoneMode::Default) return "default";
+    std::string out = StickDeadzoneModeId(s.mode);
     char buf[64];
-    snprintf(buf, sizeof(buf), "%s (inner %u%%, outer %u%%)",
-             StickDeadzoneModeId(s.mode), s.inner, s.outer);
-    return buf;
+    if (s.mode != StickDeadzoneMode::Default) {
+        snprintf(buf, sizeof(buf), " (inner %u%%, outer %u%%)", s.inner, s.outer);
+        out += buf;
+    }
+    if (s.sensX != kStickSensDefault || s.sensY != kStickSensDefault) {
+        snprintf(buf, sizeof(buf), " (sensitivity x %u%%, y %u%%)", s.sensX, s.sensY);
+        out += buf;
+    }
+    return out;
 }
 
 void ControllerManager::LogPadSettings() {

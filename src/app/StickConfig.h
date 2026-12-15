@@ -157,19 +157,41 @@ inline void ClampStickRange(uint32_t& inner, uint32_t& outer) {
     outer = (std::clamp)(outer, inner + kStickMinGap, 100u);
 }
 
+// Per-axis sensitivity (#159), for games that move far too fast or too slowly
+// and have no setting of their own: a straight multiplier, in percent, on what
+// the deadzone lets through. Under 100 a full push no longer reaches full; over
+// 100 it gets there early and stays. 100, the default, changes nothing.
+inline constexpr uint32_t kStickSensDefault = 100;
+inline constexpr uint32_t kStickSensMin     = 10;
+inline constexpr uint32_t kStickSensMax     = 300;
+
+inline uint32_t ClampStickSensitivity(uint32_t v) {
+    return (std::clamp)(v, kStickSensMin, kStickSensMax);
+}
+
+// One axis scaled, held inside the axis's range.
+inline int16_t ScaleStickAxis(int16_t v, uint32_t percent) {
+    const long scaled = std::lround(static_cast<double>(v) * percent / 100.0);
+    return static_cast<int16_t>(std::clamp<long>(scaled, -32768L, 32767L));
+}
+
 struct StickSettings {
     StickDeadzoneMode mode  = StickDeadzoneMode::Default;
     uint32_t          inner = kStickInnerDefault;
     uint32_t          outer = kStickOuterDefault;
+    // Horizontal and vertical, in percent. Independent of the deadzone mode.
+    uint32_t          sensX = kStickSensDefault;
+    uint32_t          sensY = kStickSensDefault;
 
     bool operator==(const StickSettings& o) const {
-        return mode == o.mode && inner == o.inner && outer == o.outer;
+        return mode == o.mode && inner == o.inner && outer == o.outer
+            && sensX == o.sensX && sensY == o.sensY;
     }
     bool operator!=(const StickSettings& o) const { return !(*this == o); }
 };
 
-// One stick's X and Y through whatever its settings say.
-inline StickPos ApplyStick(int16_t x, int16_t y, const StickSettings& s) {
+// The deadzone half of ApplyStick.
+inline StickPos ApplyStickZones(int16_t x, int16_t y, const StickSettings& s) {
     if (s.mode == StickDeadzoneMode::Default) return ApplyStickDeadzone(x, y);
 
     uint32_t inner = s.inner, outer = s.outer;
@@ -181,9 +203,18 @@ inline StickPos ApplyStick(int16_t x, int16_t y, const StickSettings& s) {
          : ApplyStickDeadzone(x, y, innerRaw, outerRaw);
 }
 
+// One stick's X and Y through whatever its settings say: the deadzone first,
+// then the sensitivity, so resting drift is cut before anything can amplify it.
+inline StickPos ApplyStick(int16_t x, int16_t y, const StickSettings& s) {
+    const StickPos p = ApplyStickZones(x, y, s);
+    return { ScaleStickAxis(p.x, ClampStickSensitivity(s.sensX)),
+             ScaleStickAxis(p.y, ClampStickSensitivity(s.sensY)) };
+}
+
 // Registry and profile storage, shared by the default profile and the per-game
 // ones so the two cannot drift apart — the same arrangement the triggers use.
-// Names are the prefix plus Mode / Inner / Outer, e.g. "LeftStickMode".
+// Names are the prefix plus Mode / Inner / Outer / SensX / SensY, e.g.
+// "LeftStickMode".
 //
 // Absent from every profile written before this existed, and the defaults make
 // that read back as Default: the 8% circle, as those profiles always had.
@@ -195,6 +226,8 @@ inline StickSettings ReadStickSettings(const wchar_t* prefix, ReadDw&& readDw) {
     s.inner = readDw(name(L"Inner").c_str(), kStickInnerDefault);
     s.outer = readDw(name(L"Outer").c_str(), kStickOuterDefault);
     ClampStickRange(s.inner, s.outer);
+    s.sensX = ClampStickSensitivity(readDw(name(L"SensX").c_str(), kStickSensDefault));
+    s.sensY = ClampStickSensitivity(readDw(name(L"SensY").c_str(), kStickSensDefault));
     return s;
 }
 
@@ -205,4 +238,6 @@ inline void WriteStickSettings(const wchar_t* prefix, const StickSettings& s,
     writeDw(name(L"Mode").c_str(),  static_cast<uint32_t>(s.mode));
     writeDw(name(L"Inner").c_str(), s.inner);
     writeDw(name(L"Outer").c_str(), s.outer);
+    writeDw(name(L"SensX").c_str(), s.sensX);
+    writeDw(name(L"SensY").c_str(), s.sensY);
 }
