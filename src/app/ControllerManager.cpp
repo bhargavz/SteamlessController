@@ -528,20 +528,26 @@ ControllerManager::GameModeOutcome ControllerManager::EnableGameMode(uint32_t st
     return GameModeOutcome::NoActiveController;
 }
 
-void ControllerManager::DisableGameMode() {
+void ControllerManager::DisableGameMode(bool keepPads) {
     for (auto& slot : m_slots)
-        DisableGameModeSlot(*slot);
+        DisableGameModeSlot(*slot, keepPads);
     NotifyStateChanged();
 }
 
-void ControllerManager::ReleaseDevices(bool keepDocks) {
+void ControllerManager::DropKeptPads() {
+    if (m_keptPads.empty()) return;
+    EventLog::Write("GAMEMODE: unplugging the virtual pad that stayed plugged in");
+    m_keptPads.clear();
+}
+
+void ControllerManager::ReleaseDevices(bool keepDocks, bool keepPads) {
     // Not StopPounce(): a release is exactly what precedes a cycle, and the
     // pounce is armed to survive it. TrayApp stops it when the acquire ends.
     if (!m_slots.empty())
         EventLog::Write("RELEASE: closing all device handles (intentional handoff)");
     // Disable game mode first — enables lizard mode and tears down ViGEm while
     // we still hold write access to the device.
-    DisableGameMode();
+    DisableGameMode(keepPads);
     // Close all device handles. Slot destructors call SteamController::Close()
     // which closes the HID handle, allowing another process to open it.
     m_slots.clear();
@@ -1198,14 +1204,25 @@ ControllerManager::EnableGameModeSlot(Slot& slot, bool& padUnavailableOut, bool 
         return GameModeOutcome::Blocked;
     }
 
-    slot.vc = std::make_unique<VirtualController>(
-        m_profile.platform,
+    VirtualController::RumbleCallback rumble =
         [this, sc = slot.sc.get()](uint8_t largeMotor, uint8_t smallMotor) {
             const uint32_t strength = m_rumbleStrength.load(std::memory_order_relaxed);
             largeMotor = static_cast<uint8_t>(largeMotor * strength / 100);
             smallMotor = static_cast<uint8_t>(smallMotor * strength / 100);
             if (sc->IsOpen()) sc->SetRumble(largeMotor, smallMotor);
-        });
+        };
+    // A pad kept over a release is the one the game already has open. One of the
+    // other platform is no use to anybody, and would sit beside the new one.
+    if (!m_keptPads.empty() && m_keptPads.front()->Platform() != m_profile.platform)
+        m_keptPads.clear();
+    if (!m_keptPads.empty()) {
+        slot.vc = std::move(m_keptPads.front());
+        m_keptPads.erase(m_keptPads.begin());
+        slot.vc->SetRumbleCallback(std::move(rumble));
+        EventLog::Write("GAMEMODE: reusing the virtual pad that stayed plugged in");
+    } else {
+        slot.vc = std::make_unique<VirtualController>(m_profile.platform, std::move(rumble));
+    }
     if (!slot.vc->IsValid()) {
         EventLog::Write("GAMEMODE: ViGEm virtual controller failed (stage=%s, err=0x%08X, driverMissing=%d)",
                         slot.vc->FailStage(), slot.vc->LastError(),
@@ -1260,7 +1277,7 @@ ControllerManager::EnableGameModeSlot(Slot& slot, bool& padUnavailableOut, bool 
     return GameModeOutcome::Enabled;
 }
 
-void ControllerManager::DisableGameModeSlot(Slot& slot) {
+void ControllerManager::DisableGameModeSlot(Slot& slot, bool keepPad) {
     if (!slot.gameModeActive) return;
     // Forget what was last logged, so the next enable states the pad setup
     // again rather than deduplicating against a previous session's line. Each
@@ -1268,6 +1285,13 @@ void ControllerManager::DisableGameModeSlot(Slot& slot) {
     m_lastPadDescription.clear();
     EventLog::Write("GAMEMODE: disabled %ls", slot.path.c_str());
     StopReadLoop(slot);
+    // Before the motors are stopped, so the game cannot start them again.
+    if (keepPad && slot.vc) {
+        slot.vc->SetRumbleCallback({});
+        slot.vc->Neutralize();
+        m_keptPads.push_back(std::move(slot.vc));
+        EventLog::Write("GAMEMODE: leaving the virtual pad plugged in — the game is still running");
+    }
     if (slot.sc->IsOpen())
         slot.sc->SetRumble(0, 0);
     slot.leftPad.Reset();

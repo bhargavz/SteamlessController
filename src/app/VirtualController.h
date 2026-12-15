@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <atomic>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <thread>
 #include "BackButtonConfig.h"
@@ -42,6 +43,15 @@ public:
                 PadDigital resolved);
     void OnRumble(uint8_t largeMotor, uint8_t smallMotor);
 
+    ControllerPlatform Platform() const { return m_platform; }
+    // Points rumble somewhere else, or nowhere. A pad can outlive the physical
+    // controller it was created for, and once this returns the old target is
+    // not being called and will not be.
+    void SetRumbleCallback(RumbleCallback rumbleCallback);
+    // Reports everything released and both sticks centred, so a pad that stays
+    // plugged in with nothing reading the controller is not left holding input.
+    void Neutralize();
+
     // DS4-only: update battery level shown in the DS4 report.
     void SetBatteryState(uint8_t levelPercent, uint8_t chargeState);
 
@@ -53,6 +63,7 @@ private:
     ControllerPlatform m_platform;
     void*  m_client       = nullptr;
     void*  m_target       = nullptr;
+    std::mutex     m_rumbleMutex;  // rumble arrives on the pad's own thread
     RumbleCallback m_rumbleCallback;
     bool   m_valid        = false;
     bool   m_driverMissing = false;

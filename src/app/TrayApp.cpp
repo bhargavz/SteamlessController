@@ -544,6 +544,9 @@ void TrayApp::SetAutoMode(AutoMode mode) {
     m_acquireRetries = 0;
     SaveSettings();
     UpdateStartupRegistration();
+    // Only that mode keeps a pad plugged in without the controller.
+    if (mode != AutoMode::OffUnlessProfile)
+        m_controller->DropKeptPads();
     if (mode == AutoMode::Manual)
         // Manual takes its intent from the tray toggle. Adopt whatever is in
         // effect right now rather than acquiring or releasing behind the
@@ -694,6 +697,8 @@ void TrayApp::ReleasePlatformHold(const wchar_t* why) {
                     m_platformHold.ProfileId().c_str(), why);
     m_platformHold.Clear();
     KillTimer(m_hwnd, IDT_GAME_LIVENESS);
+    // A pad that stayed plugged in for this game has nobody left to stay for.
+    m_controller->DropKeptPads();
     // Re-apply so the pad type goes back to following the selected profile.
     // Safe here in a way it never is mid-session: whatever needed the old type
     // is gone, so nothing is watching the pad it rebuilds.
@@ -950,7 +955,15 @@ void TrayApp::ReleaseControl() {
     const std::vector<std::wstring> heldDocks = m_controller->HeldDockPaths();
     // Good citizen: restore lizard mode and close our HID handles so
     // Steam can claim the controller without contention.
-    m_controller->ReleaseDevices();
+    //
+    // The virtual pad is another matter. This mode releases because the game is
+    // no longer in front, which says nothing about whether it has closed, and
+    // unplugging the pad under a running game is what leaves it with a stuck
+    // stick and a controller it no longer listens to (#100). The hold on the
+    // pad type already tracks that game, so the pad stays for as long as it does.
+    const bool keepPad = m_autoMode == AutoMode::OffUnlessProfile && m_platformHold.IsHeld();
+    if (!keepPad) m_controller->DropKeptPads();
+    m_controller->ReleaseDevices(/*keepDocks=*/false, keepPad);
     // Steam only (re)opens controllers on device-arrival events. If it is
     // already running and we held the device, it never saw one — cycle
     // the device so Steam adopts it immediately.
