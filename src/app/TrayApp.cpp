@@ -1394,7 +1394,12 @@ void TrayApp::RecoverStrandedDevices() {
         // devices. Not something to undo silently: it may well be deliberate.
         // Naming it is the useful part, because from here it is otherwise
         // indistinguishable from no controller being plugged in at all.
-        m_disabledDeviceNode = DeviceRestart::FindDisabledControllerNode();
+        std::wstring ghosts;
+        m_disabledDeviceNode = DeviceRestart::FindDisabledControllerNode(&ghosts);
+        if (!ghosts.empty())
+            EventLog::Write("STARTUP: ignoring disabled controller devnode(s) that are no "
+                            "longer present (stale entries, not the live device): %ls",
+                            ghosts.c_str());
         if (!m_disabledDeviceNode.empty()) {
             EventLog::Write("STARTUP: a controller devnode is disabled in Windows, so it "
                             "publishes no interfaces and cannot be seen here or by Steam: "
@@ -1448,6 +1453,23 @@ void TrayApp::EnableDisabledControllerDevice() {
                              L"Windows would not let the device be switched back on from "
                              L"here. Re-enable it in Device Manager, under Human Interface "
                              L"Devices.");
+        return;
+    }
+
+    // Elevated, the repair has finished by now, so check it took rather than
+    // assuming: clearing unconditionally is how a node that would not come back
+    // left the panel claiming it was fixed. Through the helper it is still
+    // running and the device reappears on its own, so there is nothing to read.
+    if (IsProcessElevated()) {
+        m_disabledDeviceNode = DeviceRestart::FindDisabledControllerNode();
+        if (!m_disabledDeviceNode.empty()) {
+            EventLog::Write("USER: devnode %ls is STILL disabled after the re-enable",
+                            m_disabledDeviceNode.c_str());
+            if (m_notificationsEnabled)
+                ShowAlertBalloon(L"Could not re-enable the controller",
+                                 L"Windows kept the device switched off. Re-enable it in "
+                                 L"Device Manager, under Human Interface Devices.");
+        }
         return;
     }
     m_disabledDeviceNode.clear();
