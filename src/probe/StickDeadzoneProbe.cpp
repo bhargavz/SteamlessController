@@ -9,6 +9,7 @@
 #include "app/StickConfig.h"
 #include <cmath>
 #include <cstdio>
+#include <map>
 
 namespace {
 
@@ -182,6 +183,38 @@ int main() {
         uint32_t inner = 99, outer = 3;
         ClampStickRange(inner, outer);
         Check(inner == 95 && outer == 100, "the clamp holds the inner point and moves the outer one");
+    }
+
+    // Sensitivity (#159): a multiplier on each axis after the deadzone.
+    printf("\nSensitivity\n");
+    {
+        StickSettings half;  half.sensX = 50;
+        const StickPos a = ApplyStickDeadzone(20000, -15000);
+        const StickPos b = ApplyStick(20000, -15000, half);
+        Check(std::abs(b.x - a.x / 2) <= 1 && b.y == a.y, "50% horizontal halves X and leaves Y alone");
+
+        StickSettings fast;  fast.sensX = 300;  fast.sensY = 300;
+        const StickPos hi = ApplyStick(32767, 32767, fast);
+        const StickPos lo = ApplyStick(-32768, -32768, fast);
+        Check(hi.x == 32767 && hi.y == 32767 && lo.x == -32768 && lo.y == -32768,
+              "over 100% is held at the ends of the range, not wrapped");
+        const StickPos rest = ApplyStick(-587, 1865, fast);
+        Check(rest.x == 0 && rest.y == 0, "resting drift is cut before it can be amplified");
+
+        StickSettings bad;  bad.sensX = 0;  bad.sensY = 100000;
+        const StickPos c = ApplyStick(20000, 20000, bad);
+        Check(c.x > 0 && c.y == 32767, "out-of-range values are pulled into range");
+
+        std::map<std::wstring, uint32_t> store;
+        auto read = [&](const wchar_t* n, uint32_t def) {
+            return store.count(n) ? store[n] : def;
+        };
+        const StickSettings old = ReadStickSettings(L"LeftStick", read);
+        Check(old.sensX == 100 && old.sensY == 100, "a config without the values loads at 100%");
+        StickSettings saved;  saved.sensX = 65;  saved.sensY = 140;
+        WriteStickSettings(L"LeftStick", saved,
+                           [&](const wchar_t* n, uint32_t v) { store[n] = v; });
+        Check(ReadStickSettings(L"LeftStick", read) == saved, "and saved ones load back");
     }
 
     printf("\n%s\n", g_failures == 0 ? "All checks passed." : "FAILURES.");

@@ -532,7 +532,7 @@ R"HTML(
     </section>
     </div>
     <section class="pane" id="pane-sticks">
-      <div class="pane-head"><h2>Sticks</h2><p>Where each stick starts and stops responding. Drag inside a preview to try a position.</p></div>
+      <div class="pane-head"><h2>Sticks</h2><p>Where each stick starts and stops responding, and how fast it moves. Drag inside a preview to try a position.</p></div>
   <div class="group">
     <div class="group-label">LEFT STICK</div>
     <div class="row mode-row">
@@ -566,6 +566,26 @@ R"HTML(
       <div class="stick-foot">
         <div class="stick-note"><span id="snote-LS"></span><span class="stick-warn" id="swarn-LS" style="display:none;"> Below about 6% some controllers drift while resting.</span></div>
         <button class="btn-row-reset" id="sreset-LS">Reset</button>
+      </div>
+    </div>
+    <div class="row mode-row">
+      <div class="row-top">
+        <span class="pos-label">Horizontal Sensitivity</span>
+        <div class="connector"></div>
+        <div class="speed-wrap">
+          <input type="range" id="ssensx-LS" class="speed-slider" aria-label="Left stick horizontal sensitivity">
+          <span class="speed-val" id="ssensx-val-LS">100%</span>
+        </div>
+      </div>
+    </div>
+    <div class="row mode-row">
+      <div class="row-top">
+        <span class="pos-label">Vertical Sensitivity</span>
+        <div class="connector"></div>
+        <div class="speed-wrap">
+          <input type="range" id="ssensy-LS" class="speed-slider" aria-label="Left stick vertical sensitivity">
+          <span class="speed-val" id="ssensy-val-LS">100%</span>
+        </div>
       </div>
     </div>
   </div>
@@ -602,6 +622,26 @@ R"HTML(
       <div class="stick-foot">
         <div class="stick-note"><span id="snote-RS"></span><span class="stick-warn" id="swarn-RS" style="display:none;"> Below about 6% some controllers drift while resting.</span></div>
         <button class="btn-row-reset" id="sreset-RS">Reset</button>
+      </div>
+    </div>
+    <div class="row mode-row">
+      <div class="row-top">
+        <span class="pos-label">Horizontal Sensitivity</span>
+        <div class="connector"></div>
+        <div class="speed-wrap">
+          <input type="range" id="ssensx-RS" class="speed-slider" aria-label="Right stick horizontal sensitivity">
+          <span class="speed-val" id="ssensx-val-RS">100%</span>
+        </div>
+      </div>
+    </div>
+    <div class="row mode-row">
+      <div class="row-top">
+        <span class="pos-label">Vertical Sensitivity</span>
+        <div class="connector"></div>
+        <div class="speed-wrap">
+          <input type="range" id="ssensy-RS" class="speed-slider" aria-label="Right stick vertical sensitivity">
+          <span class="speed-val" id="ssensy-val-RS">100%</span>
+        </div>
       </div>
     </div>
   </div>
@@ -2021,6 +2061,8 @@ var STICK_MODE_OPTIONS=[
 // Keep in step with kStickInnerDefault, kStickOuterDefault and kStickMinGap in
 // StickConfig.h.
 var STICK_INNER_DEFAULT=8, STICK_OUTER_DEFAULT=100, STICK_GAP=5;
+// And with kStickSensDefault, kStickSensMin and kStickSensMax.
+var STICK_SENS_DEFAULT=100, STICK_SENS_MIN=10, STICK_SENS_MAX=300;
 // Half the preview's width in pixels: how far a full push lands from centre.
 var STICK_HALF=86, STICK_CENTRE=90;
 var sticks={};
@@ -2032,7 +2074,8 @@ function stickEl(name,id){ return document.getElementById(name+'-'+id); }
 function stickReset(){
   sticks={};
   STICKS.forEach(function(id){
-    sticks[id]={mode:'default',inner:STICK_INNER_DEFAULT,outer:STICK_OUTER_DEFAULT};
+    sticks[id]={mode:'default',inner:STICK_INNER_DEFAULT,outer:STICK_OUTER_DEFAULT,
+                sensx:STICK_SENS_DEFAULT,sensy:STICK_SENS_DEFAULT};
   });
 }
 // Both points together: each one's limit depends on the other, and the inner
@@ -2045,11 +2088,18 @@ function stickClamp(s){
   o=Math.max(i+STICK_GAP,Math.min(o,100));
   s.inner=i; s.outer=o;
 }
+function stickSens(v){
+  var n=parseInt(v,10);
+  if(isNaN(n)) return STICK_SENS_DEFAULT;
+  return Math.max(STICK_SENS_MIN,Math.min(n,STICK_SENS_MAX));
+}
 function stickToProfile(p){
   STICKS.forEach(function(id){
     p[id+'mode']=sticks[id].mode;
     p[id+'inner']=String(sticks[id].inner);
     p[id+'outer']=String(sticks[id].outer);
+    p[id+'sensx']=String(sticks[id].sensx);
+    p[id+'sensy']=String(sticks[id].sensy);
   });
 }
 function stickFromProfile(p){
@@ -2059,12 +2109,20 @@ function stickFromProfile(p){
     if(m!=='circle'&&m!=='square') m='default';
     var s={mode:m,inner:p[id+'inner'],outer:p[id+'outer']};
     stickClamp(s);
+    s.sensx=stickSens(p[id+'sensx']);
+    s.sensy=stickSens(p[id+'sensy']);
     sticks[id]=s;
   });
 }
+// What the game gets for a position: the deadzone, then the sensitivity.
+function stickOut(id,x,y){
+  var s=sticks[id], r=stickZones(id,x,y);
+  function cl(v){ return Math.max(-1,Math.min(1,v)); }
+  return [cl(r[0]*s.sensx/100),cl(r[1]*s.sensy/100)];
+}
 // What the deadzone makes of a position — the same arithmetic as StickConfig.h,
 // so the readout says what the game will see. x and y are -1..1.
-function stickOut(id,x,y){
+function stickZones(id,x,y){
   var s=sticks[id], i=s.inner/100, o=s.outer/100;
   function cl(v){ return Math.max(-1,Math.min(1,v)); }
   if(s.mode==='square'){
@@ -2135,9 +2193,18 @@ function renderStick(id){
     +' The dot follows your stick while Steamless mode is on; drag in the preview to try a position.';
   renderStickDot(id);
 }
+var STICK_AXES=['x','y'];
+function renderStickSens(id){
+  STICK_AXES.forEach(function(a){
+    var v=sticks[id]['sens'+a], sl=stickEl('ssens'+a,id), out=stickEl('ssens'+a+'-val',id);
+    if(sl){ sl.min=STICK_SENS_MIN; sl.max=STICK_SENS_MAX; sl.step=5; sl.value=v; }
+    if(out) out.textContent=v+'%';
+  });
+}
 function renderStickSelects(){
   STICKS.forEach(function(id){
     fillSelect('smode-'+id,STICK_MODE_OPTIONS,sticks[id].mode);
+    renderStickSens(id);
     renderStick(id);
   });
 }
@@ -2153,6 +2220,14 @@ function stickWire(id){
     sticks[id].inner=STICK_INNER_DEFAULT;
     sticks[id].outer=STICK_OUTER_DEFAULT;
     renderStick(id);
+  });
+  STICK_AXES.forEach(function(a){
+    var sl=stickEl('ssens'+a,id);
+    if(sl) sl.addEventListener('input',function(e){
+      sticks[id]['sens'+a]=stickSens(e.target.value);
+      renderStickSens(id);
+      renderStickDot(id);
+    });
   });
   var trk=stickEl('strk',id);
   function setPoint(which,v){
@@ -2267,13 +2342,18 @@ function railSummaries(){
   var dual=TRIGGERS.filter(function(t){return tmodes[t]==='dual';});
   var bound=['L4','L5','R4','R5','QAM'].filter(function(id){return bindings[id]&&bindings[id]!=='none';}).length;
   var ls=sticks.LS?sticks.LS.mode:'default', rs=sticks.RS?sticks.RS.mode:'default';
+  // Sensitivity is only worth naming where no deadzone has anything to say.
+  var sens=STICKS.some(function(id){
+    var s=sticks[id];
+    return s&&(s.sensx!==STICK_SENS_DEFAULT||s.sensy!==STICK_SENS_DEFAULT);
+  });
   return {
     general:(platform==='ps'?'PlayStation':'Xbox')+' \u00b7 Rumble '+rumbleLabel(rumble),
     lpad:PAD_MODE_SHORT[modes.LPAD]||'',
     rpad:PAD_MODE_SHORT[modes.RPAD]||'',
     triggers:dual.length===2?'Dual Stage on both':dual.length===1?'Dual Stage on '+(dual[0]==='LT'?'L2':'R2'):'Analog',
     buttons:bound+' of 5 bound',
-    sticks:ls===rs?STICK_MODE_SHORT[ls]+' deadzones'
+    sticks:ls===rs?(sens&&ls==='default'?'Custom sensitivity':STICK_MODE_SHORT[ls]+' deadzones')
                    :'Left '+STICK_MODE_SHORT[ls].toLowerCase()+' \u00b7 right '+STICK_MODE_SHORT[rs].toLowerCase()
   };
 }
@@ -3231,6 +3311,8 @@ void RemapWindow::OnWebMessage(const std::wstring& raw) {
             s.inner = num(id + "inner", kStickInnerDefault);
             s.outer = num(id + "outer", kStickOuterDefault);
             ClampStickRange(s.inner, s.outer);
+            s.sensX = ClampStickSensitivity(num(id + "sensx", kStickSensDefault));
+            s.sensY = ClampStickSensitivity(num(id + "sensy", kStickSensDefault));
         };
         readStick("LS", cfg.leftStick);
         readStick("RS", cfg.rightStick);
@@ -3357,7 +3439,9 @@ std::wstring RemapWindow::ProfileJson(const ControllerProfile& p) {
         const std::wstring k = id;
         return L"\"" + k + L"mode\":\"" + narrow(StickDeadzoneModeId(s.mode)) + L"\","
                L"\"" + k + L"inner\":\"" + std::to_wstring(s.inner) + L"\","
-               L"\"" + k + L"outer\":\"" + std::to_wstring(s.outer) + L"\"";
+               L"\"" + k + L"outer\":\"" + std::to_wstring(s.outer) + L"\","
+               L"\"" + k + L"sensx\":\"" + std::to_wstring(s.sensX) + L"\","
+               L"\"" + k + L"sensy\":\"" + std::to_wstring(s.sensY) + L"\"";
     };
     return L"{\"useDefault\":\""
                + std::wstring(p.useDefaultMappings ? L"1" : L"0")
