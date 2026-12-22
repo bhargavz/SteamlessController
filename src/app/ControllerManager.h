@@ -187,6 +187,11 @@ private:
     GameModeOutcome EnableGameModeSlot(Slot& slot, bool& padUnavailableOut, bool allowShared,
                                        uint32_t stateWaitMs, bool recordSilent);
     void DisableGameModeSlot(Slot& slot, bool keepPad = false);
+    // A virtual pad whose rumble reaches this slot's controller. The caller
+    // checks IsValid().
+    std::unique_ptr<VirtualController> CreateVirtualPad(Slot& slot);
+    // Forwards a game's rumble to this slot's controller.
+    std::function<void(uint8_t, uint8_t)> RumbleFor(Slot& slot);
     void ReleaseHeldPaddleInputs(Slot& slot);
     void StartReadLoop(Slot& slot);
     void StopReadLoop(Slot& slot);
