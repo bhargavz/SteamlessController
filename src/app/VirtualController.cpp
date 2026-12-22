@@ -573,7 +573,45 @@ void VirtualController::Update(const uint8_t* buf, size_t n,
     }
 }
 
+void VirtualController::SetRumbleCallback(RumbleCallback rumbleCallback) {
+    std::lock_guard<std::mutex> lk(m_rumbleMutex);
+    m_rumbleCallback = std::move(rumbleCallback);
+}
+
+void VirtualController::Neutralize() {
+    if (!m_valid) return;
+    if (m_platform == ControllerPlatform::Xbox) {
+        vigem_target_x360_update(static_cast<PVIGEM_CLIENT>(m_client),
+                                 static_cast<PVIGEM_TARGET>(m_target),
+                                 XUSB_REPORT{});
+        return;
+    }
+
+    // All zeros is not rest on a DS4: the sticks centre at 0x80, the d-pad's
+    // released value is not 0, and a touch contact is down until its top bit
+    // says it is up.
+    DS4_REPORT_EX ex{};
+    auto& r = ex.Report;
+    r.bThumbLX = r.bThumbLY = r.bThumbRX = r.bThumbRY = 0x80;
+    SetDs4DPad(r.wButtons, DS4_BUTTON_DPAD_NONE);
+    r.sCurrentTouch.bPacketCounter    = ++m_touchPacketCounter;
+    r.sCurrentTouch.bIsUpTrackingNum1 = static_cast<uint8_t>(m_rightTracking | 0x80);
+    r.sCurrentTouch.bIsUpTrackingNum2 = static_cast<uint8_t>(m_leftTracking  | 0x80);
+    r.bTouchPacketsN    = 1;
+    r.sPreviousTouch[0] = r.sCurrentTouch;
+    r.sPreviousTouch[1] = r.sCurrentTouch;
+    m_wasRightTouching  = false;
+    m_wasLeftTouching   = false;
+    r.wTimestamp         = ++m_ds4Timestamp;
+    r.bBatteryLvl        = m_ds4BatteryLevel;
+    r.bBatteryLvlSpecial = m_ds4BatterySpecial;
+    vigem_target_ds4_update_ex(static_cast<PVIGEM_CLIENT>(m_client),
+                               static_cast<PVIGEM_TARGET>(m_target),
+                               ex);
+}
+
 void VirtualController::OnRumble(uint8_t largeMotor, uint8_t smallMotor) {
+    std::lock_guard<std::mutex> lk(m_rumbleMutex);
     if (m_rumbleCallback)
         m_rumbleCallback(largeMotor, smallMotor);
 }

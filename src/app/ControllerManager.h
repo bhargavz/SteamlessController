@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+class VirtualController;
+
 class ControllerManager {
 public:
     using StateChangedFn = std::function<void(bool connected, bool gameModeActive,
@@ -53,13 +55,20 @@ public:
     // settles for sharing the controller. The caller owns that policy because
     // it owns the retry budget; see TrayApp's acquire path.
     GameModeOutcome EnableGameMode(uint32_t stateWaitMs = 250, bool allowShared = false);
-    void DisableGameMode();
+    // keepPads leaves each virtual pad plugged in, centred, for the next enable
+    // to pick up, instead of unplugging it. For a release with the game still
+    // running: a game that has a pad open does not reliably move to a
+    // replacement, so it goes on reading the last thing the removed one said
+    // while ignoring the new one, until it is restarted (#100).
+    void DisableGameMode(bool keepPads = false);
+    // Unplugs whatever keepPads left behind.
+    void DropKeptPads();
     // Disables game mode then closes all device handles so another process
     // (e.g. Steam) can claim the controller. Safe to call when already disabled.
     // keepDocks is for the acquire path, which releases only to cycle the slot
     // and wants the controller straight back: a held dock stays held, since the
     // slot's cycle does not touch it.
-    void ReleaseDevices(bool keepDocks = false);
+    void ReleaseDevices(bool keepDocks = false, bool keepPads = false);
 
     // A puck reports a controller set down on it through a dock interface of
     // its own, and Steam answers a docked controller it does not know to be
@@ -177,7 +186,7 @@ private:
     // see the two-pass comment in EnableGameMode.
     GameModeOutcome EnableGameModeSlot(Slot& slot, bool& padUnavailableOut, bool allowShared,
                                        uint32_t stateWaitMs, bool recordSilent);
-    void DisableGameModeSlot(Slot& slot);
+    void DisableGameModeSlot(Slot& slot, bool keepPad = false);
     void ReleaseHeldPaddleInputs(Slot& slot);
     void StartReadLoop(Slot& slot);
     void StopReadLoop(Slot& slot);
@@ -209,6 +218,8 @@ private:
     StateChangedFn                     m_onStateChanged;
     AlertFn                            m_alertFn;
     std::vector<std::unique_ptr<Slot>> m_slots;
+    // Virtual pads with no controller behind them — see DisableGameMode.
+    std::vector<std::unique_ptr<VirtualController>> m_keptPads;
     AcquireTiming                      m_timing;
     std::wstring                       m_lastLivePath;
     // Pounce state. The thread only ever touches these, never m_slots, so the
