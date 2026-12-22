@@ -133,7 +133,10 @@ int ReconcilePendingDisables(std::wstring* report = nullptr);
 // simply returns nothing. That is a bad thing to be silent about, because the
 // device still lights up and still makes Windows chime when it is plugged in,
 // so the user has every reason to believe it is fine and we are broken.
+// Only devnodes present in the live tree count. Disabled ghosts (hardware gone,
+// stale flag) are skipped, and listed in `ignoredGhosts` when given, so the log
+// can show what was passed over.
 // Read-only and safe unelevated.
-std::wstring FindDisabledControllerNode();
+std::wstring FindDisabledControllerNode(std::wstring* ignoredGhosts = nullptr);
 
 }
