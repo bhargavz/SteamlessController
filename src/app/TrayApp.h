@@ -94,6 +94,11 @@ private:
     // one-time UAC prompt here.
     static bool IsProcessElevated();
     bool EnsureCycleTaskRegistered();
+    // True when the elevated helper exists beside the app. When it does not, says
+    // so in the log and, if announce is set and notifications are on, in a balloon.
+    bool HelperAvailable(bool announce);
+    // Startup audit of the helper and the task that launches it.
+    void CheckHelperAtStartup();
     bool RunKeyExists() const;
     void SetRunKey(bool enabled);
     void DeleteLegacyStartupTask();

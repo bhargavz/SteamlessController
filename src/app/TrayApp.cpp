@@ -180,6 +180,8 @@ bool TrayApp::Init(HINSTANCE hInstance) {
     // AddTrayIcon, since a declined prompt reports via the tray balloon.
     if (m_autoMode == AutoMode::OffOnlyInGame)
         EnsureCycleTaskRegistered();
+    else
+        CheckHelperAtStartup();
 
     // Deliberately last, and every part of that ordering is load-bearing: it
     // reports through the tray balloon, which does nothing until AddTrayIcon has
@@ -1488,6 +1490,14 @@ bool TrayApp::RestartControllerDevices() {
     // path also keeps the two from drifting: the shortcut had diverged into
     // different timing and different logging (it wrote no cycle.log at all).
     //
+    // A missing helper is not caught by the task starting, so check it first.
+    // Already announced by the caller that registers the task; the log line is
+    // enough here, and the flag has to come down either way.
+    if (!HelperAvailable(false)) {
+        EndCycle("the helper file is missing");
+        return false;
+    }
+
     // Fire the elevated helper via its scheduled task. Starting
     // a task the user authored needs no elevation, so no UAC prompt here.
     std::wstring run = L"schtasks.exe /Run /TN \"";
@@ -1889,7 +1899,44 @@ static bool RegisteredCommandMatches(const std::string& registered,
     return false;
 }
 
+// The helper is the one file here that security software has been seen to
+// quarantine, and nothing else notices: the scheduled task survives it and
+// schtasks /Run still reports success for a task whose exe is gone, so a cycle
+// does nothing and the Steamless Mode toggle appears dead. Say so instead.
+bool TrayApp::HelperAvailable(bool announce) {
+    const std::wstring helper = HelperPath();
+    if (GetFileAttributesW(helper.c_str()) != INVALID_FILE_ATTRIBUTES)
+        return true;
+
+    EventLog::Write("HELPER: %ls is missing — security software has most likely "
+                    "quarantined it. Without it the controller cannot be taken from a "
+                    "running Steam; takeover while Steam is closed still works", helper.c_str());
+    if (announce && m_notificationsEnabled)
+        ShowAlertBalloon(L"Helper file missing",
+                         L"SteamlessDeviceCycle.exe is missing, so the controller can't be "
+                         L"taken from a running Steam. Security software probably removed "
+                         L"it: restore it from Windows Security protection history, or "
+                         L"reinstall. It still works while Steam is closed.");
+    return false;
+}
+
+void TrayApp::CheckHelperAtStartup() {
+    if (!HelperAvailable(true)) return;
+    // Present, but the task may still run some other copy (an older install, a
+    // moved folder). Only recorded here: re-registering needs a UAC prompt, which
+    // is left to the moment the mode is actually used.
+    const std::string registered = RegisteredTaskCommand();
+    if (!registered.empty() && !RegisteredCommandMatches(registered, HelperPath()))
+        EventLog::Write("HELPER: the cycle task is registered to a different helper "
+                        "than the one beside this app; it is re-registered when "
+                        "Steamless Mode is next enabled");
+}
+
 bool TrayApp::EnsureCycleTaskRegistered() {
+    // Nothing to register or run; the UAC prompt would just fail on a missing exe
+    // and the balloon below would ask the user to approve something that is not there.
+    if (!HelperAvailable(true)) return false;
+
     // Registered AND pointing at this build's helper? Existence alone is not
     // enough: a task left by an older or relocated install still "runs" —
     // schtasks reports success — while executing a helper that may be gone or
