@@ -539,13 +539,19 @@ int ReconcilePendingDisables(std::wstring* report) {
     return recovered;
 }
 
-std::wstring FindDisabledControllerNode() {
+std::wstring FindDisabledControllerNode(std::wstring* ignoredGhosts) {
+    if (ignoredGhosts) ignoredGhosts->clear();
+
     // Every enumerator the controller can appear under. HID matters most and is
     // the easiest to forget: a cycle disables the HID collection child, so that
     // is the node most likely to be found switched off — its USB parent sits
-    // one level up and stays perfectly healthy. Non-present nodes are included
-    // deliberately, since a disabled devnode is exactly the case where the
-    // device is attached but not started.
+    // one level up and stays perfectly healthy. Only nodes that are present
+    // count: a disabled node whose hardware is attached is still in the live
+    // tree, but the list below also holds every ghost Windows keeps for
+    // controllers once plugged into another port, dongle or transport. A ghost
+    // can carry a stale disable flag; it says nothing about the controller in
+    // use, and cannot be re-enabled, so reporting it left the warning up for
+    // good while the working controller sat right next to it.
     for (const wchar_t* enumerator : { L"HID", L"USB", L"BTHLEDEVICE", L"BTHENUM" }) {
         ULONG len = 0;
         if (CM_Get_Device_ID_List_SizeW(&len, enumerator,
@@ -566,7 +572,19 @@ std::wstring FindDisabledControllerNode() {
             if (CM_Locate_DevNodeW(&devInst, const_cast<DEVINSTID_W>(id),
                                    CM_LOCATE_DEVNODE_PHANTOM) != CR_SUCCESS)
                 continue;
-            if (IsDevNodeDisabled(devInst)) return id;
+            if (!IsDevNodeDisabled(devInst)) continue;
+
+            // NORMAL only finds nodes in the live tree; a ghost fails here.
+            DEVINST live = 0;
+            if (CM_Locate_DevNodeW(&live, const_cast<DEVINSTID_W>(id),
+                                   CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS) {
+                if (ignoredGhosts) {
+                    if (!ignoredGhosts->empty()) *ignoredGhosts += L"; ";
+                    *ignoredGhosts += id;
+                }
+                continue;
+            }
+            return id;
         }
     }
     return L"";
